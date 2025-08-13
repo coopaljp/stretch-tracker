@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ストレッチ習慣トラッカー</title>
+  <style>
+    :root {
+      --bg: #f7f7f8;
+      --card: #ffffff;
+      --text: #222;
+      --muted: #888;
+      --accent: #3b82f6;
+      --checked: #22c55e;
+      --today: #fde047;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .app {
+      max-width: 720px; margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: 0 6px 24px rgba(0,0,0,0.06);
+      overflow: hidden;
+    }
+    .header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 12px; gap: 8px; flex-wrap: wrap;
+      border-bottom: 1px solid #eee;
+    }
+    .title {
+      font-size: 18px; font-weight: 700;
+    }
+    .controls { display: flex; align-items: center; gap: 8px; }
+    button.icon {
+      border: 1px solid #e5e7eb; background: #fff; color: #111;
+      padding: 8px 12px; border-radius: 10px; cursor: pointer;
+    }
+    button.icon:active { transform: translateY(1px); }
+    .streak {
+      padding: 10px 12px; font-size: 14px; color: #111;
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    }
+    .streak b { font-size: 16px; }
+
+    .calendar { padding: 8px 8px 16px; }
+    .weekday-row, .grid {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px;
+    }
+    .weekday {
+      text-align: center; font-size: 12px; color: var(--muted);
+    }
+    .cell {
+      position: relative; aspect-ratio: 1 / 1; /* square */
+      border: 1px solid #eee; border-radius: 12px;
+      background: #fff; display: flex; align-items: center; justify-content: center;
+      font-weight: 600; font-size: 14px; cursor: pointer;
+      user-select: none; -webkit-tap-highlight-color: transparent;
+    }
+    .cell.disabled { opacity: 0.25; pointer-events: none; }
+    .cell .badge {
+      position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; border-radius: 50%;
+      background: transparent; border: 1px solid transparent;
+    }
+    .cell.checked { background: rgba(34,197,94,0.12); border-color: rgba(34,197,94,0.35); }
+    .cell.checked .badge { background: var(--checked); border-color: var(--checked); }
+    .cell.today { outline: 2px dashed var(--today); outline-offset: 2px; }
+    .legend { display: flex; gap: 12px; align-items: center; padding: 8px 12px; color: var(--muted); font-size: 12px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--checked); display: inline-block; margin-right: 6px; }
+
+    .footer { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-top: 1px solid #eee; color: var(--muted); font-size: 12px; }
+    a.link { color: var(--accent); text-decoration: none; }
+
+    /* Mobile tweaks */
+    @media (max-width: 420px) {
+      .cell { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <div class="header">
+        <div class="controls">
+          <button class="icon" id="prev">◀</button>
+          <div class="title" id="title">2025年8月</div>
+          <button class="icon" id="next">▶</button>
+        </div>
+        <button class="icon" id="todayBtn">今日へ</button>
+      </div>
+      <div class="streak">連続記録: <b id="streak">0日</b></div>
+      <div class="calendar">
+        <div class="weekday-row" id="weekdayRow"></div>
+        <div class="grid" id="grid"></div>
+      </div>
+      <div class="legend"><span class="dot"></span>チェック済み（タップで切り替え） / 破線枠＝今日</div>
+      <div class="footer">
+        <div id="rangeLabel"></div>
+        <div>データは端末内に保存（localStorage）</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ===== Utilities =====
+    const fmtYMD = (d) => d.toISOString().slice(0,10);
+    const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+    // Week header (Mon-Sun for JP)
+    const weekdays = ["月", "火", "水", "木", "金", "土", "日"];
+
+    // ===== State (persisted) =====
+    const STORAGE_KEY = "stretch-tracker-checks-v1";
+    const checks = new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"));
+
+    // View state
+    let viewYear, viewMonth; // 0-based month
+
+    // ===== DOM =====
+    const titleEl = document.getElementById('title');
+    const gridEl = document.getElementById('grid');
+    const weekdayRowEl = document.getElementById('weekdayRow');
+    const streakEl = document.getElementById('streak');
+    const rangeLabel = document.getElementById('rangeLabel');
+
+    // Build weekday header
+    function renderWeekHeader(){
+      weekdayRowEl.innerHTML = '';
+      weekdays.forEach(w => {
+        const div = document.createElement('div');
+        div.className = 'weekday';
+        div.textContent = w;
+        weekdayRowEl.appendChild(div);
+      });
+    }
+
+    // Compute streak = length of the *last* consecutive run in chronological order
+    function computeStreak() {
+      if (checks.size === 0) return 0;
+      const arr = Array.from(checks).sort(); // ISO sorts lexically = chronological
+      let run = 1;
+      for (let i = 1; i < arr.length; i++) {
+        const prev = new Date(arr[i-1]);
+        const cur = new Date(arr[i]);
+        const diff = (startOfDay(cur) - startOfDay(prev)) / 86400000; // days
+        if (diff === 1) {
+          run += 1; // continues
+        } else {
+          run = 1; // broken → restart count from here
+        }
+      }
+      return run;
+    }
+
+    function save(){
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(checks)));
+      streakEl.textContent = computeStreak() + '日';
+    }
+
+    function setViewTo(date){
+      viewYear = date.getFullYear();
+      viewMonth = date.getMonth();
+      render();
+    }
+
+    function render(){
+      // Title
+      titleEl.textContent = `${viewYear}年${viewMonth+1}月`;
+
+      // Month range label
+      const first = new Date(viewYear, viewMonth, 1);
+      const last = new Date(viewYear, viewMonth + 1, 0);
+      rangeLabel.textContent = `${fmtYMD(first)} 〜 ${fmtYMD(last)}`;
+
+      // Grid
+      gridEl.innerHTML = '';
+
+      // Start on Monday: find how many leading blanks we need
+      const jsDow = first.getDay(); // 0 Sun .. 6 Sat
+      const dowMonStart = (jsDow + 6) % 7; // 0 Mon .. 6 Sun
+
+      // Leading blanks
+      for (let i = 0; i < dowMonStart; i++) {
+        const sp = document.createElement('div');
+        sp.className = 'cell disabled';
+        gridEl.appendChild(sp);
+      }
+
+      // Days
+      const today = startOfDay(new Date());
+      for (let d = 1; d <= last.getDate(); d++) {
+        const date = new Date(viewYear, viewMonth, d);
+        const key = fmtYMD(date);
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        if (checks.has(key)) cell.classList.add('checked');
+        if (fmtYMD(date) === fmtYMD(today)) cell.classList.add('today');
+
+        const badge = document.createElement('div');
+        badge.className = 'badge';
+        cell.appendChild(badge);
+
+        const label = document.createElement('div');
+        label.textContent = d;
+        cell.appendChild(label);
+
+        cell.addEventListener('click', () => {
+          if (checks.has(key)) {
+            // toggle off (取消)
+            checks.delete(key);
+            cell.classList.remove('checked');
+          } else {
+            // toggle on
+            checks.add(key);
+            cell.classList.add('checked');
+          }
+          save();
+        });
+
+        gridEl.appendChild(cell);
+      }
+
+      // Trailing blanks to complete the grid (optional aesthetic)
+      const cellsNow = gridEl.children.length;
+      const rem = cellsNow % 7;
+      if (rem !== 0) {
+        for (let i = 0; i < 7 - rem; i++) {
+          const sp = document.createElement('div');
+          sp.className = 'cell disabled';
+          gridEl.appendChild(sp);
+        }
+      }
+
+      // Update streak display
+      streakEl.textContent = computeStreak() + '日';
+    }
+
+    // ===== Navigation =====
+    document.getElementById('prev').addEventListener('click', () => {
+      setViewTo(new Date(viewYear, viewMonth - 1, 1));
+    });
+    document.getElementById('next').addEventListener('click', () => {
+      setViewTo(new Date(viewYear, viewMonth + 1, 1));
+    });
+    document.getElementById('todayBtn').addEventListener('click', () => {
+      setViewTo(new Date());
+    });
+
+    // Init
+    renderWeekHeader();
+    setViewTo(new Date());
+  </script>
+</body>
+</html>
